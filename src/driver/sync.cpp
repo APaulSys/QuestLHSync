@@ -2199,12 +2199,39 @@ StepStat Solver::Step(double /*now*/) {
           break;
         }
       }
+      // One station alone doesn't pin the alignment: a head that rests with one in view walked it 8 cm off, the few stray
+      // sightings of the others enough for cond. It holds until a second station was seen HOLD_N times, from HOLD_CELLS
+      // (head, direction) cells, in the last TAU s: older sightings hardly weigh in the fit, a few strays can land in
+      // as many cells, and a lamp near a station's place is many sightings but one cell for a head at rest. By GATE
+      // rather than INLIER: an alignment a degree off still has to be pulled in. Not within TAU s of a jump or a pose
+      // break: the old alignment isn't worth holding. Nor with a single station set up: no second one can ever come
+      std::vector<double> seen(S.size(), 0.0);  // cells
+      std::vector<int> times(S.size(), 0);
+      int firm = 0;                             // stations seen enough
+      {
+        std::vector<V3> Ph, Zh;
+        Predict(x_, S, Z, Ph, Zh);
+        std::vector<char> use(r.size(), 0);
+        std::vector<int> kk(r.size(), 0), cells;
+        for (size_t n = 0; n < r.size(); n++) {
+          if (r.T[n] < now - TAU) continue;
+          double a;
+          Nearest(Ph, Zh, r.O[n], r.D[n], kk[n], a);
+          use[n] = a < (r.B.empty() || r.B[n] ? GATE : std::min(GATE, DimGate())) &&
+                   (r.A.empty() || FromStation(r.A[n], Ph[kk[n]], r.O[n], dot_));
+        }
+        Cells(r, use, cells);
+        for (size_t n = 0; n < r.size(); n++)
+          if (use[n]) { seen[kk[n]] += 1.0 / cells[n]; times[kk[n]]++; }
+        for (size_t s = 0; s < S.size(); s++) firm += seen[s] > HOLD_CELLS - 0.5 && times[s] >= HOLD_N;
+      }
+      const bool hold = has_anchor_ && S.size() > 1 && now - since_ > TAU && firm < 2;
       FitR f = Fit(x_, S, Z, r, now, GATE, has_anchor_ ? &anchor_ : nullptr, nullptr, DimGate());
-      if (f.ok) {
+      if (f.ok && !hold) {
         x_ = f.x;
         if (f.cond || !has_anchor_) { anchor_ = f.x; has_anchor_ = true; }
       }
-      st.cond = f.cond;
+      st.cond = f.cond && !hold;
       std::vector<int> cnt;
       Support(x_, S, Z, r, INLIER, cnt);
       Predict(x_, S, Z, P, Zq);
@@ -2837,7 +2864,8 @@ bool Sync::SetCalibration(const std::string &json, std::string *err) {
   if (!optics_.Load(json, err)) return false;
   have_optics_ = true;
   std::string left_out = optics_.Unused();
-  if (!left_out.empty()) log_("cameras " + left_out + " left out: they look down, the base stations hang above");
+  if (!left_out.empty()) log_("cameras " + left_out + (lower_ok_ ? " used only while the head tilts back: they look down otherwise"
+                                                                   : " left out: they look down, the base stations hang above"));
   // a Quest's frame period is one of two, the other headsets' are learned from their frames
   grid_quest_ = optics_.headset() == Optics::kQuest && !cfg_.learn_grid;
   solver_.SetDimDots(optics_.headset() == Optics::kFrame);
@@ -2852,6 +2880,7 @@ void Sync::HeadsetReset() {
   grid_ = FrameGrid(grid_quest_);
   grid_logged_.clear();
   waiting_.clear();
+  lower_until_ = -1e18;
 }
 
 void Sync::SetStreamer(const std::string &system) {
@@ -3099,7 +3128,8 @@ void Sync::OnLine(double pc, const char *line) {
   int mean, off = 0;
   if (sscanf(line, "F %d %u %lld %d %d%n", &cam, &k, &tus, &mean, &nb, &off) < 5) return;
   std::lock_guard<std::mutex> g(net_);
-  if (have_optics_ && !optics_.Used(cam)) return;  // a camera that can't see the base stations: not worth a frame grid
+  // a camera that can't see the base stations: not worth a frame grid
+  if (have_optics_ && !optics_.Used(cam) && !(lower_ok_ && optics_.Lower(cam))) return;
   nframes_++;
   double hs = tus / 1e6;
   if (cfg_.arrival_clock) clock_.AddArrival(pc, hs);
@@ -3132,7 +3162,8 @@ void Sync::OnLine(double pc, const char *line) {
   spots_.seen += nb;
   if (!have_optics_) { spots_.other += nb; return; }
   double hg = have_lag ? hs - lag : std::numeric_limits<double>::quiet_NaN();  // frame time, headset clock
-  if (have_lag && grid_.period(cam) > 0) solver_.SetFramePeriod(grid_.period(cam));
+  // the lower cameras are another sensor: their period and exposure may not be the upper pair's
+  if (have_lag && grid_.period(cam) > 0 && !optics_.Lower(cam)) solver_.SetFramePeriod(grid_.period(cam));
   double grid_pc;
   if (!clock_.Map(hs - (have_lag ? lag : 0.0), grid_pc)) { spots_.other += nb; return; }
   double expo = expo_;
@@ -3157,6 +3188,16 @@ void Sync::Use(const Shot &f) {
   M3 R; V3 p;
   double w;
   if (!poses_.At(t, R, p) || !poses_.Speed(t, w)) { spots_.other += nb; return; }
+  bool up = false;  // does a lower camera look up now?
+  for (int i = 0; i < kMaxCam; i++) {
+    M3 Ri;
+    V3 ti;
+    if (!optics_.Lower(i) || !optics_.Pose(i, Ri, ti)) continue;
+    bool u = (R * Ri).m[1][2] > kUpward;
+    up = up || u;
+    if (i == cam && !u) { spots_.seen -= nb; return; }  // not counted: one that looks down sees lamps and glints alone
+  }
+  if (up) lower_until_ = t + kLowerOff;
   bool still = poses_.Still(t);
   {  // while SteamVR's headset stands still, do the lamps and windows the cameras see stand still too?
     std::vector<std::pair<double, double>> big;
@@ -3176,7 +3217,7 @@ void Sync::Use(const Shot &f) {
   if (still) { spots_.still += nb; return; }
   M3 Rc;
   V3 tc;
-  if (have_lag && w <= kWmax && optics_.Pose(cam, Rc, tc)) solver_.AddFrame(t, hg, cam, p + R * tc, R * Rc);
+  if (have_lag && w <= kWmax && !optics_.Lower(cam) && optics_.Pose(cam, Rc, tc)) solver_.AddFrame(t, hg, cam, p + R * tc, R * Rc);
   for (const Spot &b : bl) {
     int x10 = b.x10, y10 = b.y10, npx = b.npx;
     if (npx > kMaxPx) { spots_.big++; continue; }
@@ -3186,7 +3227,7 @@ void Sync::Use(const Shot &f) {
     if (optics_.Ray(cam, x10 / 10.0 + 0.5, y10 / 10.0 - 0.5, o1, d1) &&
         optics_.Ray(cam, x10 / 10.0 - 0.5, y10 / 10.0 + 0.5, o2, d2))
       sr = npx * norm(cross(d1 - d, d2 - d));
-    if (have_lag && cfg_.learn_timing) timing_.Record(grid_pc, o, d, hg, cam, b.peak >= kBright, sr);
+    if (have_lag && cfg_.learn_timing && !optics_.Lower(cam)) timing_.Record(grid_pc, o, d, hg, cam, b.peak >= kBright, sr);
     if (g_ray_dump) {
       V3 O = p + R * o, D = R * d;
       fprintf(g_ray_dump, "R %.6f %d %.6f %.6f %.6f %.7f %.7f %.7f %.6f %.6f %.6f %.1f %d\n", t, cam, O.x, O.y, O.z, D.x,

@@ -26,7 +26,8 @@ headset module.
   [Magisk](https://github.com/topjohnwu/Magisk).
 - Or a **Steam Frame**. No root, no developer password: everything installs as
   your user.
-- **SteamVR base stations**, 1.0 or 2.0.
+- **SteamVR base stations**, 1.0 or 2.0, at least two. A single base station is
+  not supported.
 - **Windows with SteamVR**, with the headset streamed by anything: Steam Link,
   Link, Air Link, Virtual Desktop, ALVR, CreoleCast...
 - The PC and the headset on the **same local network**.
@@ -126,6 +127,7 @@ Optional, in `steamvr.vrsettings` under `"driver_questlhsync"`:
 | `anyHmd` | `false` | Use SteamVR's headset even when it isn't named a Quest Pro, 3, 3S or Steam Frame |
 | `record` | `false` | Record every session (same as the button) |
 | `gravity` | `true` | `false` turns levelling by the lighthouse devices' accelerometers off |
+| `lowerCameras` | `false` | Experimental, Steam Frame: `true` also uses the two lower cameras while the head tilts back |
 | `steadyStations` | `true` | `false` lets SteamVR move base stations by each new measurement instead of their average |
 
 With a wired headset (SteamVR's headset is a lighthouse one, or tracked by a driver that isn't a streamer's: Index, Vive, Windows Mixed Reality, ...), QuestLHSync switches itself off: no corrections, no levelling, no base station averaging, and the dashboard closes. `anyHmd` keeps it on for a headset it wouldn't otherwise accept (never a lighthouse one).

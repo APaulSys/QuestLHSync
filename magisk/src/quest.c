@@ -255,6 +255,8 @@ void hs_init(int argc, char **argv) {
   hs_log(m);
 }
 
+void hs_capture_lower(pid_t reader, int on) { (void)reader, (void)on; }
+
 pid_t hs_capture_start(int out_fd, char *msg, size_t n) {
   char hal_name[256];
   pid_t hal = hal_pid(hal_name, sizeof hal_name);

@@ -6,6 +6,7 @@
 // --learn: round-trip-less logs still learn the timing (starting from --expo), to test the estimator.
 // --learn-grid: learn the cameras' frame period as for headsets other than the Quest Pro, to test that.
 // --channel SERIAL=N: a base station's channel, for older logs.
+// --lower: the Steam Frame's lower cameras too, while the head tilts back (the lowerCameras setting).
 // --xf file: the transform applied to the lighthouse devices (raw -> Quest: pc_ns qw qx qy qz tx ty tz), every 0.25 s
 #include <chrono>
 #include <cstdio>
@@ -19,7 +20,7 @@
 
 int main(int argc, char **argv) {
   std::string log, calib, dir, outp, xfp;
-  bool learn = false, learn_grid = false, pings = false;
+  bool learn = false, learn_grid = false, pings = false, lower = false;
   double expo = -1;
   std::map<std::string, int> chans;
   for (int i = 1; i < argc; i++) {
@@ -37,6 +38,7 @@ int main(int argc, char **argv) {
     else if (a == "--learn") learn = true;
     else if (a == "--learn-grid") learn_grid = true;
     else if (a == "--pings") pings = true;
+    else if (a == "--lower") lower = true;
     else log = a;
   }
   if (log.empty() || calib.empty()) { fprintf(stderr, "usage: qlhs_replay <log> --calib file --dir statedir [--out f] [--learn] [--expo s]\n"); return 2; }
@@ -52,6 +54,7 @@ int main(int argc, char **argv) {
   cfg.learn_grid = learn_grid;
   Sync sync(cfg, logfn);
   if (expo >= 0) sync.ForceExpo(expo);
+  sync.SetLowerCameras(lower);  // before the calibration: its log line says how the lower cameras are used
   sync.SetStreamer("replay");
   sync.SetChannels(chans);
   std::string err;

@@ -4,6 +4,7 @@
 //   UDP 47281  discovery: "QLHS?" -> "QLHS 1 <serial> <tcp port> <model> <idle|capturing>"
 //   TCP 47280  per client: "H QuestLHSync 1 serial=.. model=.. fw=.. module=..", "C <len> <name>" + the camera
 //              calibration (read-only), then lhsight's lines (F/T/I/W/E) as they come.
+//              The client may send "V 1" / "V 0": the lower cameras too (Steam Frame), or not.
 //              The client sends "P <seq> <pc_ns>"; the reply "Q <seq> <pc_ns> <mono_ns>" is its clock sync.
 // lhsight (the headset's camera reader: reads the camera buffers, writes nothing) runs only while a client is connected,
 // and is stopped a few seconds after the last one leaves.
@@ -60,6 +61,7 @@ struct client {
   char in[1024];
   size_t ilen;
   double last_rx;
+  int lower;  // it asks for the lower cameras ("V 1")
 };
 static struct client cl[MAXC];
 static int ncl;
@@ -143,6 +145,7 @@ static int send_hello(struct client *c) {
 
 // ---------------------------------------------------------------- lhsight (the headset's camera reader)
 static pid_t child;
+static int lower_on;  // what the reader was last told about the lower cameras
 static int child_fd = -1;
 static char cbuf[1 << 16];
 static size_t clen;
@@ -161,6 +164,7 @@ static void start_capture(void) {
     return;
   }
   child = pid;
+  lower_on = 0;
   child_fd = p[0];
   fcntl(child_fd, F_SETFL, O_NONBLOCK);
   clen = 0;
@@ -334,6 +338,8 @@ int main(int argc, char **argv) {
             char r[96];
             int k = snprintf(r, sizeof r, "Q %u %lld %lld\n", seq, pc, t);
             cl_queue(c, r, k);
+          } else if (!strcmp(c->in + s, "V 1") || !strcmp(c->in + s, "V 0")) {
+            c->lower = c->in[s + 2] == '1';
           }
           s = j + 1;
         }
@@ -348,6 +354,11 @@ int main(int argc, char **argv) {
     reap();
     for (int i = 0; i < ncl; i++) cl_flush(i);
 
+    {  // the lower cameras are read while a client asks for them
+      int want = 0;
+      for (int i = 0; i < ncl; i++) want |= cl[i].lower;
+      if (child > 0 && !kill_at && want != lower_on) { lower_on = want; hs_capture_lower(child, want); }
+    }
     // lhsight runs while someone listens
     if (ncl) {
       idle_since = 0;

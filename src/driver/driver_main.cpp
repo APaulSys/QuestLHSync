@@ -510,6 +510,8 @@ class Provider : public vr::IServerTrackedDeviceProvider {
     bool steady = s->GetBool(kSection, "steadyStations", &e);  // base station moves averaged (relations.h); on unset
     steady_ = e != vr::VRSettingsError_None || steady;
     g_rel->SetEnabled(steady_);
+    bool lower = s->GetBool(kSection, "lowerCameras", &e);  // the Frame's lower cameras while the head tilts back
+    g_sync->SetLowerCameras(e == vr::VRSettingsError_None && lower);
     bool rec = s->GetBool(kSection, "record", &e);
     SetRecording(e == vr::VRSettingsError_None && rec);
   }

@@ -23,3 +23,5 @@ int hs_calibration(char **data, size_t *len, char *name, size_t n);
 // to tell the clients in msg ("I lhsyncd: <msg>"); 0 when it can't start yet, msg says why ("E <msg>"), tried again in
 // 5 s; -1 when it couldn't be started at all.
 pid_t hs_capture_start(int out_fd, char *msg, size_t n);
+// tells the running camera reader to read the lower cameras too, or not; nothing on a headset that has none
+void hs_capture_lower(pid_t reader, int on);

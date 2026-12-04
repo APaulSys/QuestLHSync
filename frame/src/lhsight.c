@@ -17,6 +17,7 @@
 #include <linux/dma-buf.h>
 #include <linux/videodev2.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -418,6 +419,9 @@ static void frame(int k, int i, const struct v4l2_buffer *b) {
   double ts = b->timestamp.tv_sec + b->timestamp.tv_usec / 1e6;
   if (ts_clock < 0) pick_clock(ts);
   double cnow = now_s(ts_clock), mnow = now_s(CLOCK_MONOTONIC);
+  // a frame left in the buffers from before the camera was last read (the lower cameras, switched off and on again):
+  // minutes old, it tells nothing now
+  if (cnow - ts > STALLED) return;
   u64 t_us = (u64)((ts + (mnow - cnow)) * 1e6);
   lag_sum += cnow - ts;
   lag_n++;
@@ -499,6 +503,10 @@ static double due(const struct cam *c, double t) {
   return d > c->polled + 0.001 ? d : c->polled + 0.001;
 }
 
+static volatile sig_atomic_t lower;
+
+void lhsight_lower(int sig) { lower = sig == SIGUSR1; }
+
 int lhsight_main(unsigned cameras) {
   if (!(cameras & ((1u << NCAM) - 1))) cameras = (1u << NCAM) - 1;  // none named: all
   pid_t xr = xrservice_pid();
@@ -530,7 +538,25 @@ int lhsight_main(unsigned cameras) {
     out("I lhsight: reading cameras %s, short frames only", rd);
   }
   double next_beat = now_s(CLOCK_MONOTONIC) + 1;
+  const unsigned base = cameras;
+  sigset_t sigs;
+  sigemptyset(&sigs);
+  sigaddset(&sigs, SIGUSR1);
+  sigaddset(&sigs, SIGUSR2);
+  sigprocmask(SIG_UNBLOCK, &sigs, NULL);  // blocked since the fork (frame.c)
   for (;;) {
+    unsigned want = lower ? (1u << NCAM) - 1 : base;
+    if (want != cameras) {
+      for (int k = 0; k < NCAM; k++)
+        if ((want & ~cameras) >> k & 1) {  // just switched on: its old frames tell nothing about short and long
+          struct cam *c = &C[k];
+          c->k = 0;
+          c->m1 = c->m2 = 0;
+          c->last = c->prev = c->prev2 = c->polled = 0;
+        }
+      cameras = want;
+      out("I lhsight: lower cameras %s", lower ? "on" : "off");
+    }
     double t = now_s(CLOCK_MONOTONIC), wake = t + 0.02;
     for (int k = 0; k < NCAM; k++) {
       if (!(cameras >> k & 1)) continue;

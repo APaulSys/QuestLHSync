@@ -101,7 +101,11 @@ static unsigned upper_cameras(void) {
   return mask;
 }
 
+void hs_capture_lower(pid_t reader, int on) { kill(reader, on ? SIGUSR1 : SIGUSR2); }
+
 pid_t hs_capture_start(int out_fd, char *msg, size_t n) {
+  signal(SIGUSR1, lhsight_lower);  // before the fork: the child has them from its first moment on
+  signal(SIGUSR2, lhsight_lower);
   pid_t parent = getpid(), pid = fork();
   if (pid == 0) {
     prctl(PR_SET_PDEATHSIG, SIGTERM);  // never outlive lhsyncd: it holds on to XRService's buffers
@@ -112,6 +116,11 @@ pid_t hs_capture_start(int out_fd, char *msg, size_t n) {
     dup2(out_fd, 1);
     dup2(out_fd, 2);
     for (int fd = 3; fd < 1024; fd++) close(fd);
+    sigset_t s;  // until lhsight's loop runs: they'd interrupt its poll() while it borrows the buffers
+    sigemptyset(&s);
+    sigaddset(&s, SIGUSR1);
+    sigaddset(&s, SIGUSR2);
+    sigprocmask(SIG_BLOCK, &s, NULL);
     _exit(lhsight_main(upper_cameras()));
   }
   if (pid < 0) return -1;

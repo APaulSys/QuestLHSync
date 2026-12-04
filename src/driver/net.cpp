@@ -378,6 +378,7 @@ bool HeadsetLink::Session(const Found &f) {
   std::string calib_name;
   bool have_calib = false;
   uint32_t seq = 0;
+  bool lower_sent = false;
   double next_ping = 0, last_rx = QpcNow(), start = QpcNow();
   connected_at_ = start;
   state_ = kConnected;
@@ -412,6 +413,13 @@ bool HeadsetLink::Session(const Found &f) {
       char p[64];
       snprintf(p, sizeof p, "P %u %lld\n", ++seq, (long long)(QpcNow() * 1e9));
       if (!SendAll(s, p)) break;
+      // the lower cameras, by the head's tilt (a headset part that doesn't know the line ignores it)
+      bool lower = sync_->WantLower(now);
+      if (lower != lower_sent) {
+        if (!SendAll(s, lower ? "V 1\n" : "V 0\n")) break;
+        lower_sent = lower;
+        log_(lower ? "headset: lower cameras asked for (the head tilts back)" : "headset: lower cameras no longer asked for");
+      }
     }
     if (now - last_rx > 10) { log_("headset: nothing received for 10 s, reconnecting"); break; }
     fd_set rf;

@@ -126,6 +126,9 @@ constexpr double kBrkJumpGap = 0.2;  // s
 
 double RotorPeriod(int channel);  // s, a 2.0 base station on channel 1..16, else 0
 constexpr double kUpward = 0.1;        // a camera whose axis climbs this much (of 1) looks up: the Frame's upper pair
+// the Frame's lower pair counts while the head tilts back far enough that one of them looks up that much in the room;
+// the headset reads them from kUpward on until kLowerOff s after both last did
+constexpr double kLowerOff = 5.0;
 
 // ---------------------------------------------------------------- optics
 struct CamCal {
@@ -149,6 +152,7 @@ class Optics {
   bool Pose(int cam, M3 &R, V3 &t) const;                     // device <- camera
   bool InImage(int cam, V3 dc, double margin) const;          // a camera-frame direction lands on the image
   bool Used(int cam) const { return cam >= 0 && cam < kMaxCam && cams_[cam].valid && cams_[cam].use; }  // sightings count
+  bool Lower(int cam) const { return cam >= 0 && cam < kMaxCam && cams_[cam].valid && !cams_[cam].use; }  // by head tilt
   std::string Unused() const;  // "0, 1": the calibrated cameras left out, "" for none
   const std::string &device() const { return device_; }       // "Seacliff" (Quest Pro), "Eureka" (Quest 3), ...
   enum Headset { kQuest, kFrame, kGalaxyXR };
@@ -302,7 +306,7 @@ extern FILE *g_ray_dump;  // tools only (qlhs_replay --rays): every sighting's r
 class Solver {
  public:
   static constexpr double GATE = 2.0, INLIER = 0.5, TAU = 60.0, WIN = 300.0, JUMP = 1.0, ACQ_WIN = 60.0;
-  static constexpr int ACQ = 12, TIGHT_N = 6;
+  static constexpr int ACQ = 12, TIGHT_N = 6, HOLD_CELLS = 3, HOLD_N = 10;
   static constexpr double TIGHT_DEG = 0.2, FSCALE = 0.003;
   static constexpr double SIG_YAW = 0.5 / kDeg, SIG_T = 0.05, SIG_R = 0.1 / kDeg, COND_YAW = 0.1 / kDeg, COND_T = 0.01;
   // the level: a tilt step of the reference frame is fitted with a weak prior (SIG_LEVEL) and kept only when the
@@ -507,6 +511,9 @@ class Sync {
   bool GravityFrame(M3 &C, M3 &turn, std::string &key);
   void SetGravity(bool on, const M3 &tilt) { frame_.SetGravity(on, tilt); }  // the driver's worker thread, as Tick
   void SetPaused(bool p) { paused_ = p; }
+  // the Frame's lower cameras: whether they may be used at all (a setting), whether the head's tilt asks for them now
+  void SetLowerCameras(bool on) { lower_ok_ = on; }
+  bool WantLower(double now) const { return lower_ok_ && now < lower_until_; }  // runs out by itself
   // forgets everything learned about the alignment and starts over: the sightings, the fit, the saved alignment and
   // pose timing of this headset, and an automatic reference frame. Call from Tick's thread
   void ForceRecalibrate();
@@ -560,6 +567,8 @@ class Sync {
   std::map<std::string, std::pair<V3, M3>> raw_;
   std::map<std::string, int> channels_;
   std::map<std::string, V3> quest_;  // saved station positions in Quest space
+  std::atomic<bool> lower_ok_{false};
+  std::atomic<double> lower_until_{-1e18};  // kLowerOff s after a lower camera last looked up
   bool seeded_ = false, have_applied_ = false, paused_ = false, locked_ = false;
   X4 applied_{};
   double last_step_ = 0, last_save_ = 0, last_s_ = 0, last_timing_ = 0, last_level_ = 0, lock_time_ = -1;
