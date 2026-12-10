@@ -2752,7 +2752,7 @@ static StationsFile LoadStations(const std::string &dir) {
 
 Sync::Sync(SyncConfig cfg, LogFn log)
     : cfg_(std::move(cfg)), log_(std::move(log)), sfile_(LoadStations(cfg_.dir)), frame_(sfile_, log_),
-      solver_(log_, 1, sfile_.autogen ? std::map<std::string, V3>() : sfile_.fix) {
+      solver_(log_, cfg_.seed, sfile_.autogen ? std::map<std::string, V3>() : sfile_.fix) {
   if (cfg_.arrival_clock) expo_ = kExpoArrival;
   solver_.SetBody([this](const X4 &x) { return BodyDist(x); });
   solver_.SetMotion([this](const X4 &x, double &moved) { return BodyMotion(x, moved); });
