@@ -10,6 +10,8 @@
 // the one state.json saved for that streamer, as live; otherwise from the default.
 // --learn-grid: learn the cameras' frame period as for headsets other than the Quest Pro, to test that.
 // --channel SERIAL=N: a base station's channel, for older logs.
+// --seed n: the solver's random seed (default 1, as the driver), to see how much a replay differs with other choices.
+//   The timing estimate's resampling keeps its own fixed seed.
 // --lower: the Steam Frame's lower cameras too, while the head tilts back (the lowerCameras setting).
 // --xf file: the transform applied to the lighthouse devices (raw -> Quest: pc_ns qw qx qy qz tx ty tz), every 0.25 s
 // --jsonl file: one JSON object per line, for src/tools/replay_compare.py: "step" each solver step (alignment, lock,
@@ -46,6 +48,7 @@ int main(int argc, char **argv) {
   std::string log, calib, dir, outp, xfp, jlp, streamer = "replay";
   bool learn = false, learn_grid = false, pings = false, lower = false;
   double expo = -1;
+  uint64_t seed = 1;
   std::map<std::string, int> chans;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -61,6 +64,7 @@ int main(int argc, char **argv) {
     else if (a == "--streamer" && i + 1 < argc) streamer = argv[++i];
     else if (a == "--rays" && i + 1 < argc) g_ray_dump = fopen(argv[++i], "w");  // every sighting + the stations
     else if (a == "--expo" && i + 1 < argc) expo = atof(argv[++i]);
+    else if (a == "--seed" && i + 1 < argc) seed = strtoull(argv[++i], nullptr, 10);
     else if (a == "--learn") learn = true;
     else if (a == "--learn-grid") learn_grid = true;
     else if (a == "--pings") pings = true;
@@ -70,7 +74,7 @@ int main(int argc, char **argv) {
   }
   if (log.empty() || calib.empty() || dir.empty()) {
     fprintf(stderr, "usage: qlhs_replay <log> --calib file --dir statedir [--out f] [--jsonl f] [--live] [--streamer s] "
-                    "[--learn] [--expo s]\n");
+                    "[--learn] [--expo s] [--seed n]\n");
     return 2;
   }
   std::ifstream cf(calib, std::ios::binary);
@@ -93,6 +97,7 @@ int main(int argc, char **argv) {
   cfg.arrival_clock = !pings;
   cfg.learn_timing = learn;
   cfg.learn_grid = learn_grid;
+  cfg.seed = seed;
   Sync sync(cfg, logfn);
   if (expo >= 0) sync.ForceExpo(expo);
   sync.SetLowerCameras(lower);  // before the calibration: its log line says how the lower cameras are used

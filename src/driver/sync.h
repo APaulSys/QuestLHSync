@@ -479,6 +479,7 @@ struct SyncConfig {
   bool arrival_clock = false;  // old logs: no round trips, fixed EXPO
   bool learn_timing = true;
   bool learn_grid = false;     // tools: learn the frame period even on a Quest Pro
+  uint64_t seed = 1;           // the solver's acquisition draws (mt19937_64); tools: --seed
 };
 
 struct Transform { bool active = false; Quat q; V3 t; };  // raw lighthouse -> Quest
